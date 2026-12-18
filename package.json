@@ -1,11 +1,12 @@
 {
   "name": "jobpilot",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "",
   "main": "index.js",
   "scripts": {
     "test": "node --experimental-strip-types --test test.mjs",
-    "build": "vue-tsc --noEmit && vite build"
+    "build": "vue-tsc --noEmit && vite build",
+    "test:p0": "node p0.mjs"
   },
   "keywords": [],
   "author": "",

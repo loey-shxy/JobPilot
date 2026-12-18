@@ -1,5 +1,5 @@
 {
- "manifest_version":3,"name":"JobPilot · 求职助手","description":"为 BOSS 直聘选中的职位和消息生成简历匹配分析与沟通草稿。","version":"1.0.0","minimum_chrome_version":"116",
+ "manifest_version":3,"name":"JobPilot · 求职助手","description":"为 BOSS 直聘当前职位和会话生成匹配分析与沟通草稿，支持一键填入，不自动发送。","version":"1.1.0","minimum_chrome_version":"116",
  "action":{"default_title":"打开 JobPilot 求职助手"},
  "side_panel":{"default_path":"index.html"},
  "background":{"service_worker":"worker.js"},

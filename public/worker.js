@@ -6,5 +6,5 @@ chrome.runtime.onInstalled.addListener(()=>{
 chrome.contextMenus.onClicked.addListener((info,tab)=>{
  if(!tab || !info.selectionText)return
  chrome.sidePanel.open({windowId:tab.windowId})
- chrome.storage.session.set({['pick'+tab.windowId]:{kind:info.menuItemId,text:info.selectionText.slice(0,12000)}})
+ chrome.storage.session.set({['pick'+tab.windowId]:{tabId:tab.id,url:tab.url,time:Date.now(),kind:info.menuItemId,text:info.selectionText.slice(0,12000)}})
 })
