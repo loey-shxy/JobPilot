@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {ref,reactive,computed,onMounted,onUnmounted,watch} from 'vue'
 import profile from './profile.json'
-import {analyze,reply,redact} from './engine.ts'
+import {analyze,reply,redact,compose,highlights} from './engine.ts'
 import './style.css'
 import {pageAction,type Kind,type Bound} from './boss'
 const insights=ref('')
@@ -13,13 +13,42 @@ const report=(text:string)=>analyze(text,cfg.cv,cfg.years,cfg.city,cfg.min)
 const a=computed(()=>report(jd.value)),isJob=computed(()=>mode.value==='jd')
 const source=ref<Bound|null>(null), autoReading=ref(false), writing=ref(false), status=ref('')
 const site=/^https:\/\/([\w-]+\.)*zhipin\.com\//
+const tone=ref('专业'),following=ref(false)
+let anchor:Bound|null=null, candidate=''
+function stopFollow(){
+ following.value=false;anchor=null;candidate=''
+ if(!source.value)window.clearInterval(timer);else monitor()
+}
+async function toggleFollow(){
+ if(following.value){stopFollow();return}
+ if(!source.value)await readPage()
+ if(source.value?.kind==='jd'){anchor=source.value;following.value=true;monitor()}
+}
+async function followTick(){
+ const bound=anchor
+ if(!bound||document.hidden)return
+ try{
+  const now=await scan('jd',bound)
+  if(anchor!==bound)return
+  if(source.value?.text===now.text){
+   if(source.value.version!==now.version)source.value=now
+   candidate='';return
+  }
+  if(source.value){source.value=null;jd.value='';clear()}
+  if(candidate!==now.text){candidate=now.text;status.value='等待职位内容稳定…';return}
+  candidate='';status.value='';jd.value=now.text;source.value=now;run()
+ }catch{
+  if(anchor!==bound)return
+  candidate='';source.value=null;jd.value='';clear();status.value='等待当前页出现唯一职位详情…'
+ }
+}
 let jobSeq=0, timer=0, polling=false, controller:AbortController|undefined
 function detach(message=''){
- jobSeq++;autoReading.value=false;source.value=null;status.value=message
+ stopFollow();jobSeq++;autoReading.value=false;source.value=null;status.value=message
  window.clearInterval(timer);clear()
 }
 function expire(message='页面或消息已变化，请重新读取'){
- if(!source.value&&!autoReading.value&&!shown.value)return
+ if(!anchor&&!source.value&&!autoReading.value&&!shown.value)return
  detach(message);jd.value='';chat.value=''
 }
 async function active(){
@@ -53,10 +82,10 @@ async function verify(){
 function monitor(){
  window.clearInterval(timer)
  timer=window.setInterval(async()=>{
-  if(polling||!source.value||writing.value)return
+  if(polling||(!source.value&&!anchor)||writing.value)return
   polling=true
-  try{await verify()}finally{polling=false}
- },1100)
+  try{if(anchor)await followTick();else await verify()}finally{polling=false}
+ },following.value?550:1100)
 }
 async function readPage(){
  const kind=mode.value as Kind
@@ -88,7 +117,7 @@ watch(mode,()=>{detach();jd.value='';chat.value=''},{flush:'sync'})
 watch(answer,()=>{if(status.value.startsWith('已填入'))status.value=''})
 function changed(){detach();input.value=''}
 function activate(info:{windowId:number}){if(info.windowId===windowId)expire('标签页已切换，请重新读取')}
-function updated(id:number,info:chrome.tabs.OnUpdatedInfo){if(id===source.value?.tab&&(info.url||info.status==='loading'))expire()}
+function updated(id:number,info:chrome.tabs.OnUpdatedInfo){if(id===(anchor||source.value)?.tab&&(info.status==='loading'||(info.url&&!anchor)))expire()}
 let windowId:number|undefined
 onUnmounted(()=>{window.clearInterval(timer);controller?.abort();chrome.tabs?.onActivated.removeListener(activate);chrome.tabs?.onUpdated.removeListener(updated)})
 
@@ -100,10 +129,18 @@ function run(){
  if(!input.value.trim())return note.value='请先选取或粘贴文本'
  if(!cfg.cv.trim()||!cfg.years)return settings.value=true
  const m=report(chat.value)
- answer.value=isJob.value?a.value.hello:reply(chat.value,m)
+ answer.value=compose(tone.value,isJob.value?a.value.hello:reply(chat.value,m),a.value.exp,isJob.value)
  shown.value=true
 }
 let pickName=''
+function shortcut(e:KeyboardEvent){
+ if(!e.altKey||e.ctrlKey||e.metaKey||settings.value||busy.value||writing.value||autoReading.value||e.repeat)return
+ if(!['KeyJ','KeyR'].includes(e.code))return
+ e.preventDefault();mode.value=e.code==='KeyJ'?'jd':'chat';void readPage()
+}
+onMounted(()=>window.addEventListener('keydown',shortcut))
+onUnmounted(()=>window.removeEventListener('keydown',shortcut))
+watch(settings,()=>stopFollow())
 async function picked(data?:any){if(!data||!['jd','chat'].includes(data.kind)||typeof data.text!=='string')return;const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(tab?.id!==data.tabId||tab.url!==data.url||Date.now()-data.time>15000)return;detach();settings.value=false;mode.value=data.kind;input.value=data.text;run();chrome.storage.session.remove(pickName)}
 onMounted(async()=>{
  if(!globalThis.chrome?.storage){Object.assign(cfg,JSON.parse(localStorage.getItem('cfg')||'{}'));return}
@@ -136,7 +173,7 @@ async function load(e:Event){
  if(f.size>150000)return note.value='文件过大，请导入 150 KB 以内的 Markdown'
  cfg.cv=redact(await f.text());note.value='已读取，请核对内容与工作年限后保存'
 }
-const payload=computed(()=>redact(JSON.stringify({任务:isJob.value?'概括匹配依据与面试前需确认的差距，另起一行写100字内打招呼语':'直接给出不超过150字的招聘沟通回复，优先回答对方最新问题',工作年限:cfg.years,简历片段:[...new Set([...report(isJob.value?jd.value:chat.value).evidence,...(isJob.value?a.value.evidence:[])])].slice(0,4),职位:isJob.value?jd.value.slice(0,4500):source.value?.job||'',最近对话:isJob.value?'':source.value?.text.slice(-3500)||'',消息:isJob.value?'':chat.value.slice(-2000)},null,2)))
+const payload=computed(()=>redact(JSON.stringify({语气:tone.value,任务:isJob.value?'概括匹配依据与面试前需确认的差距，另起一行写100字内打招呼语':'直接给出不超过150字的招聘沟通回复，优先回答对方最新问题',工作年限:cfg.years,简历片段:[...new Set([...report(isJob.value?jd.value:chat.value).evidence,...(isJob.value?a.value.evidence:[])])].slice(0,4),职位:isJob.value?jd.value.slice(0,4500):source.value?.job||'',最近对话:isJob.value?'':source.value?.text.slice(-3500)||'',消息:isJob.value?'':chat.value.slice(-2000)},null,2)))
 async function ai(){
  let version=ticket
  const host=services[cfg.provider]
@@ -174,6 +211,9 @@ const copied=ref(false)
 <nav><button v-for="(name,k) in {jd:'职位分析',chat:'聊天回复'}" :class="{on:mode===k}" @click="mode=k">{{name}}</button></nav>
 <div class="row meta"><span>● {{cfg.provider}} · {{cfg.years}} 年经验</span><span>{{cfg.city}} · {{cfg.min}}K 起</span></div>
 <section class="live">
+<div class="row"><small>侧栏快捷键 · {{isJob?'Alt + J':'Alt + R'}}</small>
+<button v-if="isJob" :aria-pressed="following" :disabled="autoReading" @click="toggleFollow">{{following?'停止跟随':'跟随当前职位'}}</button></div>
+<p v-if="following">跟随本页 · 仅本地分析，切换职位将清空旧草稿。</p>
 <button class="primary" :disabled="autoReading||writing" @click="readPage">{{autoReading?'正在核对页面…':isJob?'分析当前职位':'读取当前聊天并生成回复'}}</button>
 <template v-if="source">
 <p><b>{{isJob?'当前职位':'接收对象'}} · {{source.target}}</b></p>
@@ -193,11 +233,15 @@ const copied=ref(false)
 <section v-if="isJob"><div class="row"><h2>{{a.score===null?'信息不足':a.score+' / 100'}}</h2><b>本地匹配度</b></div>
 <div class="meter"><div :style="{width:(a.score||0)+'%'}"></div></div>
 <p>{{a.score===null?'请加入具体技术要求，当前未识别技能。':a.dims.map(x=>x[0]+(x[2]===1?' ✓':'')).join(' · ')}}</p>
-<span class="chip" v-for="h in a.hits">{{h}}</span>
+<div v-for="g in [{label:'主要要求',keys:a.required},{label:'加分项',keys:a.bonus}]">
+<template v-if="g.keys.length"><p>{{g.label}}</p><span v-for="h in g.keys" class="chip" :class="{gap:!a.hits.includes(h)}">{{a.hits.includes(h)?'✓ ':''}}{{h}}</span></template></div>
+<p v-if="a.excluded.length">不计分 · {{a.excluded.join('、')}}</p>
 <p v-if="a.missing.length" class="warn">简历未明确体现 · {{a.missing.join('、')}}</p>
-<details><summary>简历依据与评分规则</summary><p v-for="x in a.evidence">{{x}}</p><p>技能覆盖 65%，最低年限 15%，薪资与城市各 10%。薪资部分重叠计七成，未识别项不计。仅为关键词估算，不区分必需、加分及否定语境，不代表录用概率。</p></details></section>
+<details><summary>简历依据与评分规则</summary><p v-for="x in a.evidence"><span v-for="part in highlights(x,a.hits)" :class="{lit:part.lit}">{{part.text}}</span></p><p>技能覆盖 65%，最低年限 15%，薪资与城市各 10%。薪资部分重叠计七成，未识别项不计。按关键词估算，主要要求权重为加分项的两倍，明确无需项不计分，复杂语境可能误判，不代表录用概率。</p></details></section>
 <section v-if="insights"><b>AI 匹配分析</b><p style="white-space:pre-wrap">{{insights}}</p></section>
 <section><div class="row"><b>{{isJob?'打招呼用语':'回复建议'}}</b><small>{{enhanced?'AI 草稿':'本地草稿'}}</small></div>
+<label>语气<select v-model="tone" :disabled="busy||writing" @change="run"><option>专业</option><option>自然</option><option>简洁</option></select></label>
+<small>切换语气会重新生成本地草稿。</small>
 <textarea v-model="answer" rows="5" :disabled="writing||busy"></textarea>
 <template v-if="source?.kind==='chat'">
 <button class="primary" @click="fillDraft" :disabled="writing||busy||!answer.trim()">{{writing?'正在核对接收对象…':'填入当前聊天框'}}</button>

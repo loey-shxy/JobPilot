@@ -26,7 +26,7 @@ try{
  const expect=async s=>{try{await panel.getByText(s,{exact:false}).first().waitFor()}catch(e){console.log((await panel.locator('body').innerText()).slice(0,600));throw e}}
  const jd='<div class="job-sec-text">精通Vue 3、TypeScript及组件库开发，5年以上前端经验</div>'
  await go('/job_detail/123.html','<div class="job-banner"><h1>架构工程师</h1><div class="salary">22-30K</div><span class="text-city">深圳</span></div>'+jd)
- await click('分析当前职位')
+ await panel.keyboard.press('Alt+j')
  await expect('当前职位 · 架构工程师')
  await expect('打招呼用语')
  const box='<div class="job-detail-box"><div class="job-name">高级前端</div><div class="company-name">示例乙</div>'+jd+'</div>'
@@ -34,6 +34,18 @@ try{
  await click('分析当前职位')
  await expect('示例乙 · 高级前端')
  assert.doesNotMatch(await panel.locator('textarea').first().inputValue(),/Angular/)
+ await click('跟随当前职位')
+ await tab.locator('.job-name').evaluate(e=>e.textContent='新职位乙')
+ await expect('示例乙 · 新职位乙')
+ await panel.locator('select').selectOption({label:'自然'})
+ assert.match(await panel.locator('textarea').last().inputValue(),/^你好/)
+ await panel.getByText('简历依据与评分规则').click()
+ assert.ok(await panel.locator('.lit').count()>0)
+ await panel.locator('textarea').last().fill('保持手工修改')
+ await tab.locator('.job-name').evaluate(e=>e.textContent='新职位乙')
+ await panel.waitForTimeout(1500)
+ assert.equal(await panel.locator('textarea').last().inputValue(),'保持手工修改')
+ await click('停止跟随')
  await tab.locator('.job-name').evaluate(e=>e.textContent='测试工程师')
  await expect('页面或消息已变化')
  await tab.locator('body').evaluate((e,b)=>e.insertAdjacentHTML('beforeend',b),box)
@@ -41,7 +53,8 @@ try{
  await expect('存在多份职位')
  const chat=editor=>'<div class="chat-conversation"><div class="chat-header"><b class="user-name">李女士</b><span class="company-name">示例丙</span><span class="job-name">AI前端</span></div><div class="message-item item-myself"><span class="text">您好</span></div><div class="message-item item-friend"><span class="text">有大模型经验吗？</span></div><div class="message-item item-system">请注意安全</div><div class="chat-input">'+editor+'</div><button onclick="document.body.dataset.sent=1">发送</button></div>'
  await go('/web/geek/chat',chat('<textarea></textarea>'))
- await click('聊天回复')
+ await panel.keyboard.press('Alt+r')
+ await expect('填入当前聊天框')
  const read=async()=>{await click('读取当前聊天并生成回复');await expect('填入当前聊天框')}
  const fill=()=>click('填入当前聊天框')
  await read()

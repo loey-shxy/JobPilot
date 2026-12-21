@@ -7,17 +7,55 @@ const terms: Record<string, RegExp>={
 }
 for(const k of 'Vite Pinia ECharts Canvas Electron MCP Cesium Mapbox WebSocket MQTT Expo SQLite RAG Agent Python Spring Docker Webpack Angular Flutter Three.js WebGL LangChain Nuxt Tailwind Redux GraphQL Unity Figma SSE Rust MySQL Redis Kotlin Swift TensorFlow PyTorch Kubernetes'.split(' '))terms[k]=new RegExp('\\b'+k.replace('.','\\.')+'(?:s)?\\b','i')
 export const redact=(s:string)=>s.replace(/[\w.+-]+@[\w.-]+\.\w+|1[3-9]\d{9}|\d{17}[\dXx]|(?:微信号?|手机号|电话|姓名|地址)[:：]\s*\S+/g,'[已隐藏]')
+// Explicit requirement labels take precedence over inherited section labels.
+export function classify(text:string){
+ const rank=new Map<string,number>()
+ let section=2
+ for(const line of text.split(/[\n。；;]/)){
+  let level=section
+  for(const piece of line.split(/[，,]|(?=但需|必须|无需|不要求|必备项)/)){
+   if(/^(?:\s*[-*#\d.、]*\s*)(加分项|优先条件|优先考虑|bonus|nice to have)/i.test(piece))section=level=1
+   if(/任职要求|岗位要求|必备项|硬性要求|基本要求|required skills/i.test(piece))section=level=2
+   if(/必须|必需|要求掌握|需熟练|但需|精通/.test(piece))level=2
+   const excluded=/无须掌握|可以不懂|无.{0,12}经验也可|无需|无须|不要求|不涉及|不需要|非必[需须]|不是必[需须]|不作要求|不做要求|不强制|无要求|不限制|not required/i.test(piece)
+   const n=excluded?0:/优先|加分|更佳|为佳|可选|preferred/i.test(piece)?1:level
+   for(const [k,re] of Object.entries(terms))if(re.test(piece))rank.set(k,Math.max(n,rank.get(k)??0))
+  }
+ }
+ const keys=(n:number)=>Object.keys(terms).filter(k=>rank.get(k)===n)
+ return {required:keys(2),bonus:keys(1),excluded:keys(0)}
+}
+export function highlights(line:string,keys:string[]){
+ const lit=new Set<number>()
+ for(const key of keys)for(const m of line.matchAll(new RegExp(terms[key].source,'gi'))){
+  for(let i=m.index!;i<m.index!+m[0].length;i++)lit.add(i)
+ }
+ const chunks:{lit:boolean,text:string}[]=[]
+ for(let i=0;i<line.length;i++){
+  const flag=lit.has(i)
+  if(chunks.at(-1)?.lit!==flag)chunks.push({lit:flag,text:''})
+  chunks.at(-1)!.text+=line[i]
+ }
+ return chunks
+}
+export function compose(tone:string,base:string,experience:string,job:boolean){
+ if(tone==='简洁')return job?'您好，'+experience+'方便聊聊岗位吗？':base.replace('我可以进一步介绍相关项目的具体实现。','').replace('我想结合职责综合考虑。','')
+ if(tone==='自然')return base.replace(/^您好，/,'你好！').replace('对这个岗位很感兴趣，方便聊聊团队当前的重点项目和技术要求吗？','很想了解一下团队最近在做什么项目，方便聊聊吗？')
+ return base
+}
 export function analyze(jd:string,cv:string,years:number,city:string,min:number){
- const requested=Object.keys(terms).filter(k=>terms[k].test(jd))
- const rows=cv.split('\n').map(x=>x.replace(/[*#]/g,'').trim()).filter(x=>x.length>8&&!/构想阶段|计划学习|未掌握/.test(x))
+ const {required,bonus,excluded}=classify(jd)
+ const requested=[...required,...bonus]
+ const points=(skills:string[])=>skills.reduce((total,k)=>total+(bonus.includes(k)?1:2),0)
+ const rows=cv.split('\n').map(x=>x.replace(/[*#]/g,'').trim()).filter(x=>x.length>8&&!/构想阶段|计划学习|未掌握|不熟悉|未使用|没有使用|不会使用/.test(x))
  const hits=requested.filter(k=>rows.some(x=>terms[k].test(x))),missing=requested.filter(k=>!hits.includes(k))
  const evidence=[...new Set(hits.flatMap(k=>rows.filter(x=>terms[k].test(x)).sort((a,b)=>weight(b)-weight(a)).slice(0,3)))].sort((a,b)=>weight(b)-weight(a)).slice(0,3)
  function weight(x:string){return hits.filter(k=>terms[k].test(x)).length+Number(/实现|开发|负责|封装|实现|优化/.test(x))*1.5}
- const yr=jd.match(/(\d{1,2})\s*(?:[-~至–]\s*\d{1,2})?\s*年(?:以上|及以上|经验|工作|开发|及|起|$|\s)/m)
+ const yr=jd.replace(/(?:无需|不要求|不限)[^，。；\n]{0,15}年(?:以上)?/g,'').match(/(\d{1,2})\s*(?:[-~至–]\s*\d{1,2})?\s*年(?:以上|及以上|经验|工作|开发|及|起|$|\s)/m)
  const pay=jd.match(/(\d{1,3})\s*k?\s*[-~至–]\s*(\d{1,3})\s*k/i)
  const loc=jd.match(/深圳|广州|北京|上海|杭州|成都|重庆|东莞|武汉|南京|苏州|西安|珠海|厦门|长沙|佛山|合肥|天津|青岛|大连|郑州|济南/)?.[0]
  const dims:[string,number,number][]=[]
- if(requested.length)dims.push(['技能 '+hits.length+'/'+requested.length,65,hits.length/requested.length])
+ if(requested.length)dims.push(['技能 '+hits.length+'/'+requested.length,65,points(hits)/points(requested)])
  if(yr)dims.push(['年限 ≥'+yr[1]+' 年',15,Number(years>=+yr[1])])
  if(pay&&min)dims.push([pay[1]+'–'+pay[2]+'K',10,+pay[2]<min?0:+pay[1]>=min?1:.7])
  if(loc&&city)dims.push([loc,10,Number(city.includes(loc))])
@@ -32,7 +70,7 @@ export function analyze(jd:string,cv:string,years:number,city:string,min:number)
  const example=cv===base?examples.find(([r,check])=>r.test(hits.join(' '))&&check.test(cv)):null
  const exp=example?'我有'+years+'年前端经验，'+example[2]+'。':spec?'我有'+years+'年前端经验，简历中有'+spec+'相关实践。':'我有'+years+'年前端开发经验。'
  const hello='您好，'+exp+'对这个岗位很感兴趣，方便聊聊团队当前的重点项目和技术要求吗？'
- return {hits,missing,evidence,dims,score,hello,exp}
+ return {required,bonus,excluded,hits,missing,evidence,dims,score,hello,exp}
 }
 export function reply(msg:string,a:ReturnType<typeof analyze>){
  let parts=[]
